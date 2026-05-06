@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>教務課務管理暨進階媒合系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+        
+        body { 
+            font-family: 'Noto Sans TC', sans-serif; 
+            background-color: #f8fafc; 
+            color: #1e293b;
+        }
+
+        .tab-active { 
+            border-bottom: 3px solid #4f46e5; 
+            color: #4f46e5; 
+            background-color: #f5f3ff;
+        }
+
+        .schedule-grid { 
+            display: grid; 
+            grid-template-columns: 100px repeat(5, 1fr); 
+            gap: 1px; 
+            background-color: #e2e8f0; 
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .cell { 
+            background-color: white; 
+            min-height: 90px; 
+            display: flex; 
+            flex-direction: column; 
+            justify-content: center; 
+            align-items: center; 
+            padding: 8px;
+            font-size: 0.9rem;
+        }
+        .header-cell { background-color: #f1f5f9; font-weight: 700; color: #475569; min-height: 50px; }
+        .period-label { background-color: #f8fafc; font-weight: 600; color: #64748b; }
+
+        /* 多選樣式 */
+        .chip-checkbox:checked + label {
+            background-color: #4f46e5;
+            color: white;
+            border-color: #4f46e5;
+        }
+
+        @media print {
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            body { background-color: white; padding: 0; }
+            .schedule-grid { grid-template-columns: 80px repeat(5, 1fr); border: 1px solid #333; border-radius: 0; background-color: transparent; }
+            .cell { border: 0.5px solid #ccc; min-height: 80px; color: black !important; }
+            .header-cell { background-color: #eee !important; border: 1px solid #333; }
+        }
+        .print-only { display: none; }
+    </style>
+</head>
+<body class="antialiased">
+
+    <!-- 導覽列 -->
+    <nav class="bg-indigo-900 text-white shadow-lg no-print">
+        <div class="max-w-6xl mx-auto px-4 py-4 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div class="flex items-center space-x-3">
+                <div class="bg-white p-2 rounded-lg shadow-inner">
+                    <svg class="w-6 h-6 text-indigo-900" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
+                </div>
+                <h1 class="text-xl font-bold">教務智慧調課系統 (進階版)</h1>
+            </div>
+            <div class="flex items-center bg-indigo-800 rounded-full px-4 py-2 border border-indigo-700">
+                <input type="file" id="csvFile" accept=".csv" class="text-xs cursor-pointer file:mr-2 file:py-1 file:px-2 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-6xl mx-auto p-4 md:p-8 no-print">
+        <div id="welcomeScreen" class="text-center py-20 bg-white rounded-3xl shadow-sm border border-slate-100">
+            <h2 class="text-2xl font-bold text-slate-800 mb-2">準備開始</h2>
+            <p class="text-slate-500">請載入教師課程總表 CSV 檔案以啟用智慧媒合功能</p>
+        </div>
+
+        <div id="mainUI" class="hidden">
+            <!-- 標籤頁面切換 -->
+            <div class="flex bg-white rounded-2xl shadow-sm mb-6 border border-slate-200 overflow-hidden">
+                <button onclick="switchTab('matching')" id="tab-matching" class="flex-1 py-4 text-sm md:text-base font-medium transition tab-active">智慧調課媒合</button>
+                <button onclick="switchTab('teacher')" id="tab-teacher" class="flex-1 py-4 text-sm md:text-base font-medium transition border-l border-slate-100">教師個人課表</button>
+                <button onclick="switchTab('class')" id="tab-class" class="flex-1 py-4 text-sm md:text-base font-medium transition border-l border-slate-100">班級課表查詢</button>
+            </div>
+
+            <!-- 1. 智慧調課媒合 -->
+            <section id="content-matching" class="tab-content">
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 mb-6">
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+                        <div class="md:col-span-4 space-y-2">
+                            <label class="text-sm font-bold text-slate-600 underline">1. 請假資訊</label>
+                            <div class="space-y-3">
+                                <select id="matchTeacher" class="w-full bg-slate-50 border-0 p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 t-select"></select>
+                                <select id="leaveDay" class="w-full bg-slate-50 border-0 p-3 rounded-xl focus:ring-2 focus:ring-indigo-500">
+                                    <option value="1">星期一</option><option value="2">星期二</option><option value="3">星期三</option><option value="4">星期四</option><option value="5">星期五</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="md:col-span-8 space-y-2">
+                            <label class="text-sm font-bold text-slate-600 underline">2. 勾選請假節次 (複選)</label>
+                            <div id="periodsGrid" class="grid grid-cols-4 sm:grid-cols-8 gap-2"></div>
+                        </div>
+                    </div>
+
+                    <!-- 排除條件過濾器 -->
+                    <div class="mt-8 pt-6 border-t border-slate-200">
+                        <div class="flex items-center mb-4">
+                            <div class="bg-indigo-100 p-1.5 rounded-md mr-2">
+                                <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" /></svg>
+                            </div>
+                            <h3 class="text-base font-bold text-slate-800">排除過濾條件 (設定限制)</h3>
+                        </div>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-1 gap-6">
+                            <!-- 排除特定時段 (細分上下午) -->
+                            <div class="bg-slate-50 p-4 rounded-xl border border-slate-100">
+                                <span class="text-sm font-bold text-slate-700 block mb-3">排除特定時段 (系統將不會推薦以下勾選時段的對調)</span>
+                                <div class="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-3">
+                                    <template id="day-part-template">
+                                        <div class="flex flex-col space-y-1">
+                                            <span class="text-[10px] text-slate-400 font-bold ml-1">週{name}</span>
+                                            <div class="flex gap-1">
+                                                <input type="checkbox" id="ex-d-{n}-am" value="{n}-am" class="hidden chip-checkbox ex-period-part">
+                                                <label for="ex-d-{n}-am" class="flex-1 py-1.5 border-2 border-white bg-white rounded-lg cursor-pointer text-[11px] font-bold text-center hover:bg-slate-100 transition-colors shadow-sm">上午</label>
+                                                
+                                                <input type="checkbox" id="ex-d-{n}-pm" value="{n}-pm" class="hidden chip-checkbox ex-period-part">
+                                                <label for="ex-d-{n}-pm" class="flex-1 py-1.5 border-2 border-white bg-white rounded-lg cursor-pointer text-[11px] font-bold text-center hover:bg-slate-100 transition-colors shadow-sm">下午</label>
+                                            </div>
+                                        </div>
+                                    </template>
+                                    <div id="exTimeContainer" class="contents"></div>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <!-- 排除科目 -->
+                                <div class="space-y-2">
+                                    <span class="text-xs text-slate-500 font-bold">排除不宜對調的科目 (複選)</span>
+                                    <select id="exSubjects" multiple class="w-full bg-white border border-slate-200 p-2 rounded-xl text-xs h-24 focus:ring-2 focus:ring-indigo-500 s-select"></select>
+                                </div>
+                                <!-- 排除對象 -->
+                                <div class="space-y-2">
+                                    <span class="text-xs text-slate-500 font-bold">排除不想對調的人員 (複選)</span>
+                                    <select id="exTeachers" multiple class="w-full bg-white border border-slate-200 p-2 rounded-xl text-xs h-24 focus:ring-2 focus:ring-indigo-500 t-select"></select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-8">
+                        <button onclick="startMatching()" class="w-full bg-indigo-600 text-white font-bold py-4 rounded-2xl hover:bg-indigo-700 shadow-xl shadow-indigo-100 transition transform active:scale-95 flex justify-center items-center">
+                            <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                            執行搜尋對調建議
+                        </button>
+                    </div>
+                </div>
+
+                <div id="resultsControl" class="hidden flex justify-between items-center mb-6 px-2">
+                    <h3 class="text-lg font-bold text-slate-800">媒合結果建議</h3>
+                    <button onclick="window.print()" class="bg-emerald-600 text-white px-6 py-2.5 rounded-full hover:bg-emerald-700 transition flex items-center font-bold shadow-lg">
+                        <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
+                        列印對調申請書
+                    </button>
+                </div>
+                <div id="matchResults" class="space-y-8 pb-20"></div>
+            </section>
+
+            <!-- 2. 教師課表頁面 -->
+            <section id="content-teacher" class="tab-content hidden">
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 mb-6">
+                    <div class="flex flex-col md:flex-row md:items-end justify-between gap-6">
+                        <div class="w-full md:max-w-xs space-y-2">
+                            <label class="text-sm font-bold text-slate-600">選擇教師</label>
+                            <select id="viewTeacher" onchange="renderTeacherSchedule()" class="w-full bg-slate-50 border-0 p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 t-select"></select>
+                        </div>
+                        <button onclick="window.print()" class="bg-slate-800 text-white px-8 py-3 rounded-xl hover:bg-slate-900 transition flex items-center font-bold">列印此教師課表</button>
+                    </div>
+                </div>
+                <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
+                    <div id="teacherScheduleGrid" class="schedule-grid"></div>
+                </div>
+            </section>
+
+            <!-- 3. 班級課表頁面 -->
+            <section id="content-class" class="tab-content hidden">
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 mb-6">
+                    <div class="flex flex-col md:flex-row md:items-end justify-between gap-6">
+                        <div class="w-full md:max-w-xs space-y-2">
+                            <label class="text-sm font-bold text-slate-600">選擇班級</label>
+                            <select id="viewClass" onchange="renderClassSchedule()" class="w-full bg-slate-50 border-0 p-3 rounded-xl focus:ring-2 focus:ring-indigo-500"></select>
+                        </div>
+                        <button onclick="window.print()" class="bg-slate-800 text-white px-8 py-3 rounded-xl hover:bg-slate-900 transition flex items-center font-bold">列印此班級課表</button>
+                    </div>
+                </div>
+                <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
+                    <div id="classScheduleGrid" class="schedule-grid"></div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- 列印專屬 -->
+    <div class="print-only p-8">
+        <div id="p-match-header" class="hidden text-center">
+            <h1 class="text-2xl font-bold mb-1 underline">智慧調課媒合申請表</h1>
+            <div class="flex justify-between items-end mt-6 border-b-2 border-slate-800 pb-2">
+                <span>申請教師：<span id="p-me" class="font-bold underline"></span></span>
+                <span class="text-sm font-medium">製表日期：<span id="p-now"></span></span>
+            </div>
+        </div>
+        <div id="p-schedule-header" class="hidden text-center mb-6">
+            <h1 class="text-2xl font-bold" id="p-title">課表</h1>
+            <p class="text-sm mt-2">列印時間：<span id="p-time"></span></p>
+        </div>
+        <div id="p-container"></div>
+        <div id="p-footer" class="mt-20 grid grid-cols-3 gap-10 text-center font-bold">
+            <div class="border-t border-slate-800 pt-2 text-sm uppercase">教務主任</div>
+            <div class="border-t border-slate-800 pt-2 text-sm uppercase">教學組長</div>
+            <div class="border-t border-slate-800 pt-2 text-sm uppercase">申請人簽章</div>
+        </div>
+    </div>
+
+    <script>
+        let rawData = []; 
+        let teachers = [];
+        let classes = [];
+        let subjects = [];
+        let selectedCards = new Set();
+        let matchDataStore = {};
+        let currentTab = 'matching';
+
+        window.onload = () => {
+            // 初始化 8 節課選單
+            const pGrid = document.getElementById('periodsGrid');
+            for(let i=1; i<=8; i++) {
+                pGrid.innerHTML += `
+                    <input type="checkbox" id="p-${i}" value="${i}" class="hidden chip-checkbox period-checkbox">
+                    <label for="p-${i}" class="flex items-center justify-center py-2 border-2 border-slate-100 rounded-xl cursor-pointer text-sm font-medium hover:bg-slate-50 transition-all">第${i}節</label>
+                `;
+            }
+            // 初始化排除時段選單 (週一 ~ 週五，上午下午)
+            const exTimeContainer = document.getElementById('exTimeContainer');
+            const tTemp = document.getElementById('day-part-template').innerHTML;
+            const dayNames = ['一', '二', '三', '四', '五'];
+            dayNames.forEach((name, i) => {
+                exTimeContainer.innerHTML += tTemp.replace(/{n}/g, i+1).replace(/{name}/g, name);
+            });
+        };
+
+        document.getElementById('csvFile').addEventListener('change', e => {
+            const file = e.target.files[0];
+            if (!file) return;
+            Papa.parse(file, {
+                header: false,
+                complete: results => {
+                    processCSV(results.data);
+                    document.getElementById('welcomeScreen').classList.add('hidden');
+                    document.getElementById('mainUI').classList.remove('hidden');
+                }
+            });
+        });
+
+        function processCSV(data) {
+            rawData = [];
+            let tSet = new Set();
+            let cSet = new Set();
+            let sSet = new Set();
+
+            for (let i = 6; i < data.length; i++) {
+                const row = data[i];
+                if (!row || !row[0]) continue;
+                const tName = row[0].replace(/\n/g, ' ').trim();
+                if (tName === "教師" || tName.includes("市立")) continue;
+                tSet.add(tName);
+
+                for (let d = 1; d <= 5; d++) {
+                    for (let p = 1; p <= 8; p++) {
+                        const cell = row[3 + (d - 1) * 8 + (p - 1)];
+                        if (cell && cell.trim()) {
+                            const lines = cell.split('\n');
+                            const sub = lines[0].trim();
+                            const cls = lines[1] ? lines[1].trim() : "未知";
+                            cSet.add(cls);
+                            sSet.add(sub);
+                            rawData.push({ teacher: tName, day: d, period: p, subject: sub, className: cls });
+                        }
+                    }
+                }
+            }
+            teachers = Array.from(tSet).sort();
+            classes = Array.from(cSet).sort();
+            subjects = Array.from(sSet).sort();
+
+            document.querySelectorAll('.t-select').forEach(s => {
+                s.innerHTML = teachers.map(t => `<option value="${t}">${t}</option>`).join('');
+            });
+            document.querySelectorAll('.s-select').forEach(s => {
+                s.innerHTML = subjects.map(sub => `<option value="${sub}">${sub}</option>`).join('');
+            });
+            document.getElementById('viewClass').innerHTML = classes.map(c => `<option value="${c}">${c}</option>`).join('');
+            
+            renderTeacherSchedule();
+            renderClassSchedule();
+        }
+
+        function switchTab(id) {
+            currentTab = id;
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+            document.querySelectorAll('[id^="tab-"]').forEach(t => t.classList.remove('tab-active'));
+            document.getElementById('content-' + id).classList.remove('hidden');
+            document.getElementById('tab-' + id).classList.add('tab-active');
+            preparePrintContent();
+        }
+
+        function startMatching() {
+            const me = document.getElementById('matchTeacher').value;
+            const dLeave = parseInt(document.getElementById('leaveDay').value);
+            const resDiv = document.getElementById('matchResults');
+            
+            // 獲取請假節次
+            const selectedPeriods = Array.from(document.querySelectorAll('.period-checkbox:checked')).map(cb => parseInt(cb.value));
+            
+            // 獲取過濾條件：時段
+            const excludedPeriodParts = Array.from(document.querySelectorAll('.ex-period-part:checked')).map(cb => cb.value);
+            // 獲取過濾條件：科目與人員
+            const excludedSubjects = Array.from(document.getElementById('exSubjects').selectedOptions).map(o => o.value);
+            const excludedTeachers = Array.from(document.getElementById('exTeachers').selectedOptions).map(o => o.value);
+
+            if (selectedPeriods.length === 0) {
+                alert("請勾選至少一節請假節次。");
+                return;
+            }
+
+            resDiv.innerHTML = "";
+            selectedCards.clear();
+            matchDataStore = {};
+
+            document.getElementById('p-me').innerText = me;
+            document.getElementById('p-now').innerText = new Date().toLocaleDateString('zh-TW');
+
+            selectedPeriods.forEach(pLeave => {
+                const mySess = rawData.find(s => s.teacher === me && s.day === dLeave && s.period === pLeave);
+                const periodSection = document.createElement('div');
+                
+                let headerHtml = `
+                    <div class="flex items-center space-x-4 mb-4 border-l-4 border-indigo-600 pl-4">
+                        <span class="bg-indigo-600 text-white px-3 py-1 rounded text-sm font-bold shadow">第 ${pLeave} 節</span>
+                        <h4 class="text-slate-800 font-bold">
+                            ${mySess ? `原排課：${mySess.subject} (${mySess.className})` : '<span class="text-red-500 italic">查無此節排課</span>'}
+                        </h4>
+                    </div>`;
+                
+                if (!mySess) {
+                    periodSection.innerHTML = headerHtml;
+                    resDiv.appendChild(periodSection);
+                    return;
+                }
+
+                // 核心邏輯：尋找同班級、不同天的對象
+                const potentialMatches = rawData.filter(s => s.className === mySess.className && s.day !== dLeave);
+                let cardsHtml = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">`;
+                let foundCount = 0;
+
+                potentialMatches.forEach((other, idx) => {
+                    // 1. 檢查時段排除 (上下午細分)
+                    const otherPart = other.period <= 4 ? 'am' : 'pm';
+                    const otherTimeKey = `${other.day}-${otherPart}`;
+                    if (excludedPeriodParts.includes(otherTimeKey)) return;
+
+                    // 2. 檢查科目排除
+                    if (excludedSubjects.includes(other.subject)) return;
+
+                    // 3. 檢查人員排除
+                    if (excludedTeachers.includes(other.teacher)) return;
+
+                    // 4. 檢查「雙向空堂」衝突：
+                    // 他星期 dLeave 第 pLeave 節是否空堂？
+                    const isOtherBusy = rawData.some(s => s.teacher === other.teacher && s.day === dLeave && s.period === pLeave);
+                    // 我星期 other.day 第 other.period 節是否空堂？
+                    const amIBusy = rawData.some(s => s.teacher === me && s.day === other.day && s.period === other.period);
+
+                    if (!isOtherBusy && !amIBusy) {
+                        foundCount++;
+                        const id = `m-${pLeave}-${idx}`;
+                        cardsHtml += `
+                            <div id="${id}" onclick="toggleMatch('${id}', ${pLeave}, '${mySess.subject}', '${mySess.className}', '${other.teacher}', ${other.day}, ${other.period}, '${other.subject}')" class="bg-white p-5 rounded-2xl border-2 border-slate-100 cursor-pointer hover:border-indigo-400 hover:shadow-xl transition-all relative group">
+                                <input type="checkbox" id="chk-${id}" class="absolute top-4 right-4 w-5 h-5 rounded border-slate-300 text-indigo-600 pointer-events-none">
+                                <div class="text-[10px] font-bold text-indigo-500 mb-1 tracking-widest uppercase">對調方案</div>
+                                <h5 class="text-lg font-bold text-slate-800 mb-4 group-hover:text-indigo-600 transition-colors">${other.teacher} 老師</h5>
+                                <div class="bg-indigo-50/50 border border-indigo-50 p-3 rounded-xl space-y-2 text-sm">
+                                    <div class="flex justify-between">
+                                        <span class="text-slate-500">對調至時段</span>
+                                        <span class="font-bold text-indigo-700">週${numToDay(other.day)} 第${other.period}節</span>
+                                    </div>
+                                    <div class="flex justify-between">
+                                        <span class="text-slate-500">對應科目</span>
+                                        <span class="font-medium text-slate-700">${other.subject}</span>
+                                    </div>
+                                </div>
+                            </div>`;
+                    }
+                });
+
+                cardsHtml += foundCount > 0 ? "</div>" : `<div class="text-slate-400 text-sm italic pl-8 py-2">該節次暫無符合條件且雙方空堂之方案。</div>`;
+                periodSection.innerHTML = headerHtml + cardsHtml;
+                resDiv.appendChild(periodSection);
+            });
+
+            document.getElementById('resultsControl').classList.remove('hidden');
+            preparePrintContent();
+        }
+
+        function toggleMatch(id, leaveP, leaveSub, leaveCls, targetT, targetD, targetP, targetSub) {
+            const card = document.getElementById(id);
+            const chk = document.getElementById('chk-' + id);
+            if (selectedCards.has(id)) {
+                selectedCards.delete(id);
+                delete matchDataStore[id];
+                card.classList.remove('border-indigo-500', 'bg-indigo-50');
+                chk.checked = false;
+            } else {
+                selectedCards.add(id);
+                matchDataStore[id] = { leaveP, leaveSub, leaveCls, targetT, targetD, targetP, targetSub };
+                card.classList.add('border-indigo-500', 'bg-indigo-50');
+                chk.checked = true;
+            }
+            preparePrintContent();
+        }
+
+        function renderTeacherSchedule() {
+            const name = document.getElementById('viewTeacher').value;
+            const courses = rawData.filter(s => s.teacher === name);
+            renderGrid(document.getElementById('teacherScheduleGrid'), courses, s => `
+                <div class="text-indigo-700 font-bold">${s.subject}</div>
+                <div class="text-slate-400 text-[10px] mt-1">${s.className}</div>
+            `);
+            preparePrintContent();
+        }
+
+        function renderClassSchedule() {
+            const cls = document.getElementById('viewClass').value;
+            const courses = rawData.filter(s => s.className === cls);
+            renderGrid(document.getElementById('classScheduleGrid'), courses, s => `
+                <div class="text-slate-800 font-bold">${s.subject}</div>
+                <div class="text-indigo-500 text-[10px] font-medium mt-1">${s.teacher.split(' ').pop()}</div>
+            `);
+            preparePrintContent();
+        }
+
+        function renderGrid(container, courses, drawFn) {
+            let html = `<div class="header-cell cell">節次/星期</div>`;
+            for (let d = 1; d <= 5; d++) html += `<div class="header-cell cell">星期${numToDay(d)}</div>`;
+            for (let p = 1; p <= 8; p++) {
+                html += `<div class="period-label cell">第 ${p} 節</div>`;
+                for (let d = 1; d <= 5; d++) {
+                    const found = courses.find(s => s.day === d && s.period === p);
+                    html += `<div class="cell">${found ? drawFn(found) : '<span class="text-slate-100">-</span>'}</div>`;
+                }
+            }
+            container.innerHTML = html;
+        }
+
+        function preparePrintContent() {
+            const pContainer = document.getElementById('p-container');
+            const pMatchHead = document.getElementById('p-match-header');
+            const pSchedHead = document.getElementById('p-schedule-header');
+            const pFooter = document.getElementById('p-footer');
+            
+            pContainer.innerHTML = "";
+            pMatchHead.classList.add('hidden');
+            pSchedHead.classList.add('hidden');
+            pFooter.classList.add('hidden');
+
+            if (currentTab === 'matching') {
+                pMatchHead.classList.remove('hidden');
+                pFooter.classList.remove('hidden');
+                const leaveDayVal = parseInt(document.getElementById('leaveDay').value);
+                
+                selectedCards.forEach(id => {
+                    const data = matchDataStore[id];
+                    const div = document.createElement('div');
+                    div.className = "border-2 border-slate-800 p-6 mb-6 rounded-lg bg-white page-break-inside-avoid";
+                    div.innerHTML = `
+                        <div class="font-bold border-b-2 border-slate-200 pb-3 mb-4 flex justify-between items-center text-lg">
+                            <span>【對調申請】請假：週${numToDay(leaveDayVal)} 第${data.leaveP}節</span>
+                            <span class="text-sm bg-slate-100 px-3 py-1 rounded">原課：${data.leaveSub} (${data.leaveCls})</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-8">
+                            <div>
+                                <p class="text-xs text-slate-500 mb-1">對調老師</p>
+                                <p class="text-xl font-bold underline decoration-indigo-200 decoration-4">${data.targetT}</p>
+                            </div>
+                            <div>
+                                <p class="text-xs text-slate-500 mb-1">建議調至時段</p>
+                                <p class="text-xl font-bold text-indigo-800">星期${numToDay(data.targetD)} 第${data.targetP}節</p>
+                            </div>
+                        </div>
+                        <div class="mt-6 pt-4 border-t border-slate-100 flex justify-between text-xs text-slate-400">
+                            <span>* 本方案已通過系統雙向空堂檢核</span>
+                            <span>代換科目：${data.targetSub}</span>
+                        </div>
+                    `;
+                    pContainer.appendChild(div);
+                });
+            } else if (currentTab === 'teacher') {
+                pSchedHead.classList.remove('hidden');
+                document.getElementById('p-title').innerText = document.getElementById('viewTeacher').value + " 教師個人課表";
+                document.getElementById('p-time').innerText = new Date().toLocaleString();
+                pContainer.appendChild(document.getElementById('teacherScheduleGrid').cloneNode(true));
+            } else if (currentTab === 'class') {
+                pSchedHead.classList.remove('hidden');
+                document.getElementById('p-title').innerText = document.getElementById('viewClass').value + " 班級課表";
+                document.getElementById('p-time').innerText = new Date().toLocaleString();
+                pContainer.appendChild(document.getElementById('classScheduleGrid').cloneNode(true));
+            }
+        }
+
+        function numToDay(n) { return {1:'一', 2:'二', 3:'三', 4:'四', 5:'五'}[n] || n; }
+    </script>
+</body>
+</html>
